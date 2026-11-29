@@ -7,7 +7,8 @@
     "test": "tsx --test src/*.test.ts",
     "typecheck": "tsc --noEmit",
     "deploy": "tsx src/index.ts",
-    "deploy:pipe": "tsx src/deploy-pipe.ts"
+    "deploy:pipe": "tsx src/deploy-pipe.ts",
+    "deploy:redshift": "tsx src/deploy-redshift.ts"
   },
   "repository": {
     "type": "git",
@@ -32,8 +33,12 @@
     "@aws-sdk/client-cloudwatch-logs": "^3.1169.0",
     "@aws-sdk/client-dynamodb": "^3.1169.0",
     "@aws-sdk/client-iam": "^3.1173.0",
+    "@aws-sdk/client-kms": "^3.1179.0",
     "@aws-sdk/client-lambda": "^3.1173.0",
     "@aws-sdk/client-pipes": "^3.1179.0",
+    "@aws-sdk/client-redshift": "^3.1179.0",
+    "@aws-sdk/client-redshift-data": "^3.1179.0",
+    "@aws-sdk/client-redshift-serverless": "^3.1179.0",
     "@aws-sdk/client-s3": "^3.1173.0",
     "@aws-sdk/client-sqs": "^3.1173.0",
     "@aws-sdk/client-sts": "^3.1173.0",
