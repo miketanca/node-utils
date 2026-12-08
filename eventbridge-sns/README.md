@@ -43,10 +43,12 @@ Pipes, SNS, SQS, Lambda, S3, CloudWatch Logs and IAM, including `iam:PassRole`.
 The generated template is in `dist/template.json`; the S3 SDK comes from the
 Lambda Node.js runtime, while the DynamoDB unmarshalling utility is bundled.
 
-The smoke test writes a unique item, updates it and deletes it. It verifies
-both versions in S3, a multi-record JSON file, and no REMOVE record, including
-an additional batching window of observation. It can take several minutes.
-Test archive records remain in S3; the source test item is deleted.
+The smoke test inserts five uniquely keyed items, updates each twice and deletes
+all five: **5 INSERT, 10 MODIFY and 5 REMOVE** operations. It verifies all
+15 inserted/updated versions in multi-record S3 JSON, confirms that the source
+items were deleted and checks that no REMOVE record reaches S3, including an
+additional batching window of observation. It prints the archive S3 paths and
+can take several minutes. Test archive records remain in S3.
 
 ## S3 format and batching
 
