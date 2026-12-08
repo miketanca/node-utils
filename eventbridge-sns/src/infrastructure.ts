@@ -24,16 +24,16 @@ export function createTemplate(writerCode: string) {
       Table: {
         Type: "AWS::DynamoDB::Table", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
         Properties: {
-          TableName: `${PREFIX}-Table`, BillingMode: "PAY_PER_REQUEST",
-          AttributeDefinitions: [{ AttributeName: "id", AttributeType: "S" }],
-          KeySchema: [{ AttributeName: "id", KeyType: "HASH" }],
+          TableName: `${PREFIX}-AlertsTable`, BillingMode: "PAY_PER_REQUEST",
+          AttributeDefinitions: [{ AttributeName: "alertInstanceId", AttributeType: "S" }],
+          KeySchema: [{ AttributeName: "alertInstanceId", KeyType: "HASH" }],
           StreamSpecification: { StreamViewType: "NEW_IMAGE" },
         },
       },
       Bucket: {
         Type: "AWS::S3::Bucket", DeletionPolicy: "RetainExceptOnCreate", UpdateReplacePolicy: "Retain",
         Properties: {
-          BucketName: sub("eventbridgesnsdemo-${AWS::AccountId}-${AWS::Region}"),
+          BucketName: sub("eventbridgesnsdemo-${AWS::AccountId}-${AWS::Region}-alerts"),
           PublicAccessBlockConfiguration: {
             BlockPublicAcls: true, IgnorePublicAcls: true,
             BlockPublicPolicy: true, RestrictPublicBuckets: true,

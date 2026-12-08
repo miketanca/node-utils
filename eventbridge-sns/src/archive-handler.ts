@@ -7,10 +7,7 @@ import type { SQSEvent, SQSBatchResponse } from "aws-lambda";
 
 export interface ArchiveRecord {
   eventID: string;
-  eventName: "INSERT" | "MODIFY";
   approximateCreationDateTime: number;
-  sequenceNumber: string;
-  keys: Record<string, unknown>;
   newImage: Record<string, unknown>;
 }
 
@@ -32,8 +29,7 @@ export function parseMessage(body: string): ArchiveRecord[] {
       (record.eventName !== "INSERT" && record.eventName !== "MODIFY") ||
       typeof data.ApproximateCreationDateTime !== "number" ||
       !Number.isFinite(data.ApproximateCreationDateTime) ||
-      typeof data.SequenceNumber !== "string" ||
-      !isObject(data.Keys) || !isObject(data.NewImage)
+      !isObject(data.NewImage)
     ) {
       throw new Error("Invalid INSERT/MODIFY stream record");
     }
@@ -42,10 +38,7 @@ export function parseMessage(body: string): ArchiveRecord[] {
       unmarshall(value as Record<string, AttributeValue>);
     return {
       eventID: record.eventID,
-      eventName: record.eventName,
       approximateCreationDateTime: data.ApproximateCreationDateTime,
-      sequenceNumber: data.SequenceNumber,
-      keys: decode(data.Keys),
       newImage: decode(data.NewImage),
     };
   });
@@ -58,38 +51,48 @@ export interface ArchiveStore {
 
 function objectKey(record: ArchiveRecord): string {
   const iso = new Date(record.approximateCreationDateTime * 1000).toISOString();
-  return `events/${iso.slice(0, 10)}/${iso.slice(11, 13)}.json`;
+  return `events/${iso.slice(0, 10)}/${iso.slice(11, 13)}`;
 }
 
-async function appendRecords(store: ArchiveStore, key: string, records: ArchiveRecord[]) {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const existing = await store.read(key);
-    const previous: unknown = existing ? JSON.parse(existing.body) : [];
-    if (!Array.isArray(previous) || !previous.every(isObject) ||
-      previous.some((record) => typeof record.eventID !== "string")) {
-      throw new Error(`Invalid archive JSON array at ${key}`);
+const MAX_RECORDS_PER_FILE = 5000;
+
+async function appendRecords(store: ArchiveStore, prefix: string, records: ArchiveRecord[]) {
+  const pending = new Map(records.map((record) => [record.eventID, record.newImage]));
+  let conflicts = 0;
+  while (pending.size > 0) {
+    let retry = false;
+    for (let part = 1; pending.size > 0; part++) {
+      const key = `${prefix}/${String(part).padStart(6, "0")}.json`;
+      const existing = await store.read(key);
+      const previous: unknown = existing ? JSON.parse(existing.body) : {};
+      if (!isObject(previous) || !Object.values(previous).every(isObject) ||
+        Object.keys(previous).length > MAX_RECORDS_PER_FILE) {
+        throw new Error(`Invalid archive JSON object at ${key}`);
+      }
+      for (const id of Object.keys(previous)) pending.delete(id);
+      const capacity = MAX_RECORDS_PER_FILE - Object.keys(previous).length;
+      if (pending.size === 0) return;
+      if (capacity === 0) continue;
+      const additions = [...pending.entries()].slice(0, capacity);
+      const body = JSON.stringify({ ...previous, ...Object.fromEntries(additions) }, (_key, value: unknown) => {
+        if (typeof value === "bigint") return value.toString();
+        return value instanceof Set ? [...value] : value;
+      });
+      try {
+        await store.write(key, body, existing?.etag);
+        for (const [id] of additions) pending.delete(id);
+        conflicts = 0;
+      } catch (error) {
+        const conflict = error instanceof S3ServiceException &&
+          [409, 412].includes(error.$metadata.httpStatusCode ?? 0);
+        if (!conflict || ++conflicts >= 8) throw error;
+        await new Promise((resolve) =>
+          setTimeout(resolve, Math.random() * Math.min(1000, 25 * 2 ** (conflicts - 1))));
+        retry = true;
+        break;
+      }
     }
-    const ids = new Set(previous.map((record) => record.eventID));
-    const additions = records.filter((record) => {
-      if (ids.has(record.eventID)) return false;
-      ids.add(record.eventID);
-      return true;
-    });
-    if (additions.length === 0) return;
-    const body = JSON.stringify([...previous, ...additions], (_key, value: unknown) => {
-      if (typeof value === "bigint") return value.toString();
-      return value instanceof Set ? [...value] : value;
-    });
-    try {
-      await store.write(key, body, existing?.etag);
-      return;
-    } catch (error) {
-      const conflict = error instanceof S3ServiceException &&
-        [409, 412].includes(error.$metadata.httpStatusCode ?? 0);
-      if (!conflict || attempt === 7) throw error;
-      await new Promise((resolve) =>
-        setTimeout(resolve, Math.random() * Math.min(1000, 25 * 2 ** attempt)));
-    }
+    if (!retry && pending.size > 0) throw new Error(`Unable to append records to ${prefix}`);
   }
 }
 
