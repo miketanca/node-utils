@@ -56,7 +56,7 @@ try {
   console.log(`Run ${runId}: performed 5 INSERT, 10 MODIFY and 5 REMOVE operations.`);
   console.log(`Checking all ${expected.length} INSERT/MODIFY versions in S3 and excluded REMOVE events.`);
   const deadline = Date.now() + 300_000;
-  const matches = new Map<string, ReturnType<typeof image>>();
+  const matches = new Map<string, { alertInstanceId: string; retryCount: number }[]>();
   const files = new Map<string, string>();
   const archiveKeys = new Set<string>();
   let multiRecordFile = false;
@@ -75,26 +75,25 @@ try {
         const result = await s3.send(new GetObjectCommand({ Bucket: bucket, Key: object.Key }));
         if (!result.Body) throw new Error("S3 returned an empty body");
         const records: unknown = JSON.parse(await result.Body.transformToString());
-        assert.ok(records && typeof records === "object" && !Array.isArray(records), "S3 file must be a JSON object");
-        const entries = Object.entries(records);
-        assert.ok(entries.length <= 5000, "S3 file exceeds 5000 records");
-        const relevant = entries.filter(([, value]) =>
-          value && typeof value === "object" && "alertInstanceId" in value &&
-          typeof value.alertInstanceId === "string" && ids.has(value.alertInstanceId));
-        for (const [eventId, record] of relevant) {
-          matches.set(eventId, record as ReturnType<typeof image>);
-          archiveKeys.add(object.Key);
-        }
+        assert.ok(Array.isArray(records), "S3 file must be a JSON array");
+        assert.ok(records.length <= 5000, "S3 file exceeds 5000 records");
+        const relevant = records.filter((value: unknown): value is { alertInstanceId: string; retryCount: number } =>
+          value !== null && typeof value === "object" && "alertInstanceId" in value &&
+          typeof value.alertInstanceId === "string" && ids.has(value.alertInstanceId) &&
+          "retryCount" in value && typeof value.retryCount === "number");
+        matches.set(object.Key, relevant);
+        if (relevant.length > 0) archiveKeys.add(object.Key);
         multiRecordFile ||= relevant.length > 1;
         if (object.ETag) files.set(object.Key, object.ETag);
       }
     } while (token);
-    if (matches.size >= expected.length) {
+    const images = [...matches.values()].flat();
+    if (images.length >= expected.length) {
       observedAt ??= Date.now();
       // Observe a second batching window to catch an incorrectly delivered delete.
       if (Date.now() - observedAt >= 75_000) {
-        assert.equal(matches.size, expected.length);
-        assert.deepEqual([...matches.values()].sort((a, b) =>
+        assert.equal(images.length, expected.length);
+        assert.deepEqual(images.sort((a, b) =>
           a.alertInstanceId.localeCompare(b.alertInstanceId) || a.retryCount - b.retryCount), expected);
         assert.ok(multiRecordFile, "Expected a multi-record JSON file");
         verified = true;
@@ -107,7 +106,7 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 5000));
   }
   if (!verified) {
-    throw new Error(`Timed out verifying pipeline (${matches.size}/${expected.length} expected records found)`);
+    throw new Error(`Timed out verifying pipeline (${[...matches.values()].flat().length}/${expected.length} expected records found)`);
   }
 } finally {
   try {

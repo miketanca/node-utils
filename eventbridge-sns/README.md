@@ -61,15 +61,14 @@ can take several minutes. Test archive records remain in S3.
 
 ## S3 format and batching
 
-Each file is a JSON object with at most **5,000 item images**. Keys are stream
-event IDs for retry deduplication; each value contains only the unmarshalled
-DynamoDB `NewImage`, with no pipeline-added fields:
+Each file is a JSON array with at most **5,000 item images**. Each record is
+the unmarshalled DynamoDB `NewImage`, with no pipeline-added fields:
 
 ```json
-{
-  "a": {"alertInstanceId":"example","status":"NEW","retryCount":0},
-  "b": {"alertInstanceId":"example","status":"RETRY","retryCount":1}
-}
+[
+  {"alertInstanceId":"example","status":"NEW","retryCount":0},
+  {"alertInstanceId":"example","status":"RETRY","retryCount":1}
+]
 ```
 
 Paths are `events/YYYY-MM-DD/HH/000001.json`, `000002.json`, and so on,
@@ -86,10 +85,12 @@ in different invocations still accumulate in the same hourly parts. Late
 records update their original hour.
 
 Standard SNS/SQS provide at-least-once delivery without guaranteed order.
-The writer deduplicates by DynamoDB `eventID` across the hourly parts, including
-across SQS retries. Distinct INSERT/MODIFY events for one item remain separate.
-Object order is not guaranteed to match source order. Do not edit archive files
-outside this pipeline.
+The writer deduplicates events within a single invocation, but retries or
+redeliveries across invocations can produce duplicate images. Distinct
+INSERT/MODIFY events for one item remain separate. Array order is not guaranteed
+to match source order. Do not edit archive files outside this pipeline. Files
+written in the previous event-ID-keyed format are converted to arrays when
+they are next updated; older untouched files retain their original format.
 
 The earlier `EventBridgeSnsDemo-Table` and
 `eventbridgesnsdemo-<account>-<region>` bucket use the old key and archive
@@ -97,7 +98,7 @@ format. They are retained when the old stack is deleted; the new stack uses
 separate names and does not migrate or delete that data.
 
 This read/merge/write approach targets modest demo volumes. Every update reads
-and rewrites the current part and scans earlier parts for deduplication, so
+and rewrites the current part and scans earlier parts to find space, so
 memory usage and S3 traffic grow with file size and event volume.
 The writer has 512 MB memory and a 60-second timeout; SQS concurrency is capped
 at two. For high volume, prefer immutable chunks plus downstream compaction.

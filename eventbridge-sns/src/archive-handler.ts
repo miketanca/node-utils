@@ -57,30 +57,30 @@ function objectKey(record: ArchiveRecord): string {
 const MAX_RECORDS_PER_FILE = 5000;
 
 async function appendRecords(store: ArchiveStore, prefix: string, records: ArchiveRecord[]) {
-  const pending = new Map(records.map((record) => [record.eventID, record.newImage]));
+  const pending = [...new Map(records.map((record) => [record.eventID, record.newImage])).values()];
   let conflicts = 0;
-  while (pending.size > 0) {
+  while (pending.length > 0) {
     let retry = false;
-    for (let part = 1; pending.size > 0; part++) {
+    for (let part = 1; pending.length > 0; part++) {
       const key = `${prefix}/${String(part).padStart(6, "0")}.json`;
       const existing = await store.read(key);
-      const previous: unknown = existing ? JSON.parse(existing.body) : {};
-      if (!isObject(previous) || !Object.values(previous).every(isObject) ||
-        Object.keys(previous).length > MAX_RECORDS_PER_FILE) {
-        throw new Error(`Invalid archive JSON object at ${key}`);
+      const parsed: unknown = existing ? JSON.parse(existing.body) : [];
+      const legacy = isObject(parsed);
+      const previous: unknown = legacy ? Object.values(parsed) : parsed;
+      if (!Array.isArray(previous) || !previous.every(isObject) ||
+        previous.length > MAX_RECORDS_PER_FILE) {
+        throw new Error(`Invalid archive JSON at ${key}`);
       }
-      for (const id of Object.keys(previous)) pending.delete(id);
-      const capacity = MAX_RECORDS_PER_FILE - Object.keys(previous).length;
-      if (pending.size === 0) return;
-      if (capacity === 0) continue;
-      const additions = [...pending.entries()].slice(0, capacity);
-      const body = JSON.stringify({ ...previous, ...Object.fromEntries(additions) }, (_key, value: unknown) => {
+      const capacity = MAX_RECORDS_PER_FILE - previous.length;
+      if (capacity === 0 && !legacy) continue;
+      const additions = pending.slice(0, capacity);
+      const body = JSON.stringify([...previous, ...additions], (_key, value: unknown) => {
         if (typeof value === "bigint") return value.toString();
         return value instanceof Set ? [...value] : value;
       });
       try {
         await store.write(key, body, existing?.etag);
-        for (const [id] of additions) pending.delete(id);
+        pending.splice(0, additions.length);
         conflicts = 0;
       } catch (error) {
         const conflict = error instanceof S3ServiceException &&
@@ -92,7 +92,7 @@ async function appendRecords(store: ArchiveStore, prefix: string, records: Archi
         break;
       }
     }
-    if (!retry && pending.size > 0) throw new Error(`Unable to append records to ${prefix}`);
+    if (!retry && pending.length > 0) throw new Error(`Unable to append records to ${prefix}`);
   }
 }
 

@@ -40,7 +40,7 @@ function memoryStore() {
   return { store, objects };
 }
 
-test("INSERT and MODIFY preserve only the item images and deduplicate redeliveries", async () => {
+test("INSERT and MODIFY archive flat item images in an array", async () => {
   const { store, objects } = memoryStore();
   const handler = createHandler(store);
   const records = [
@@ -50,13 +50,10 @@ test("INSERT and MODIFY preserve only the item images and deduplicate redeliveri
   assert.deepEqual(await handler({ Records: records }), { batchItemFailures: [] });
   assert.equal(objects.size, 1);
   const key = "events/2026-11-24/14/000001.json";
-  assert.deepEqual(JSON.parse(objects.get(key)!.body), {
-    insert: { alertInstanceId: "same-item", retryCount: 1 },
-    modify: { alertInstanceId: "same-item", retryCount: 2 },
-  });
-  const before = objects.get(key);
-  await handler({ Records: [...records].reverse() });
-  assert.equal(objects.get(key), before, "redelivery must not rewrite or duplicate events");
+  assert.deepEqual(JSON.parse(objects.get(key)!.body), [
+    { alertInstanceId: "same-item", retryCount: 1 },
+    { alertInstanceId: "same-item", retryCount: 2 },
+  ]);
 });
 
 test("separate and concurrent invocations accumulate records without overwriting prior versions", async () => {
@@ -64,42 +61,51 @@ test("separate and concurrent invocations accumulate records without overwriting
   const handler = createHandler(store);
   await handler({ Records: [message("a", record("a"))] });
   const results = await Promise.all([
-    handler({ Records: [message("b", record("b", "MODIFY"))] }),
-    handler({ Records: [message("c", record("c", "MODIFY"))] }),
+    handler({ Records: [message("b", record("b", "MODIFY", "2"))] }),
+    handler({ Records: [message("c", record("c", "MODIFY", "3"))] }),
   ]);
   assert.deepEqual(results, [{ batchItemFailures: [] }, { batchItemFailures: [] }]);
   assert.equal(objects.size, 1);
-  assert.deepEqual(Object.keys(JSON.parse([...objects.values()][0]!.body)).sort(), ["a", "b", "c"]);
+  assert.deepEqual(JSON.parse([...objects.values()][0]!.body)
+    .map((item: { retryCount: number }) => item.retryCount).sort(), [1, 2, 3]);
 });
 
-test("hourly files hold at most 5000 images and retries do not duplicate across files", async () => {
+test("hourly files hold at most 5000 images", async () => {
   const { store, objects } = memoryStore();
   const handler = createHandler(store);
   const events = Array.from({ length: 5001 }, (_, index) => record(`event-${index}`));
   assert.deepEqual(await handler({ Records: [message("batch", events)] }), { batchItemFailures: [] });
   const first = "events/2026-11-24/14/000001.json";
   const second = "events/2026-11-24/14/000002.json";
-  assert.equal(Object.keys(JSON.parse(objects.get(first)!.body)).length, 5000);
-  assert.equal(Object.keys(JSON.parse(objects.get(second)!.body)).length, 1);
-  const before = [...objects.values()];
-  assert.deepEqual(await handler({ Records: [message("retry", events)] }), { batchItemFailures: [] });
-  assert.deepEqual([...objects.values()], before);
+  assert.equal(JSON.parse(objects.get(first)!.body).length, 5000);
+  assert.equal(JSON.parse(objects.get(second)!.body).length, 1);
 });
 
-test("concurrent deliveries across a full-file boundary do not duplicate images", async () => {
+test("concurrent deliveries across a full-file boundary retain all images", async () => {
   const { store, objects } = memoryStore();
   const handler = createHandler(store);
   const first = Array.from({ length: 4999 }, (_, index) => record(`existing-${index}`));
   await handler({ Records: [message("seed", first)] });
-  const duplicate = message("duplicate", record("duplicate"));
   const results = await Promise.all([
-    handler({ Records: [duplicate, message("other", record("other"))] }),
-    handler({ Records: [duplicate] }),
+    handler({ Records: [message("one", record("one", "INSERT", "2"))] }),
+    handler({ Records: [message("other", record("other", "INSERT", "3"))] }),
   ]);
   assert.deepEqual(results, [{ batchItemFailures: [] }, { batchItemFailures: [] }]);
-  const entries = [...objects.values()].flatMap(({ body }) => Object.entries(JSON.parse(body)));
-  assert.equal(entries.length, 5001);
-  assert.equal(entries.filter(([id]) => id === "duplicate").length, 1);
+  const images: { retryCount: number }[] = [...objects.values()].flatMap(({ body }) => JSON.parse(body));
+  assert.equal(images.length, 5001);
+  assert.equal(images.filter((image) => image.retryCount === 2).length, 1);
+  assert.equal(images.filter((image) => image.retryCount === 3).length, 1);
+});
+
+test("existing keyed archives are converted to arrays when appended", async () => {
+  const { store, objects } = memoryStore();
+  const key = "events/2026-11-24/14/000001.json";
+  await store.write(key, JSON.stringify({ oldEvent: { alertInstanceId: "old" } }));
+  assert.deepEqual(await createHandler(store)({ Records: [message("new", record("new"))] }),
+    { batchItemFailures: [] });
+  assert.deepEqual(JSON.parse(objects.get(key)!.body), [
+    { alertInstanceId: "old" }, { alertInstanceId: "same-item", retryCount: 1 },
+  ]);
 });
 
 test("different creation hours use separate files", async () => {
@@ -125,7 +131,7 @@ test("malformed and REMOVE messages fail independently without discarding valid 
   assert.deepEqual(response.batchItemFailures, [
     { itemIdentifier: "bad" }, { itemIdentifier: "remove" }, { itemIdentifier: "empty" },
   ]);
-  assert.equal(Object.keys(JSON.parse([...objects.values()][0]!.body)).length, 2);
+  assert.equal(JSON.parse([...objects.values()][0]!.body).length, 2);
   assert.throws(() => parseMessage("not json"));
 });
 
@@ -145,7 +151,7 @@ test("empty batches do not write and large DynamoDB integers retain precision", 
   assert.deepEqual(await handler({ Records: [] }), { batchItemFailures: [] });
   assert.equal(objects.size, 0);
   await handler({ Records: [message("large", record("large", "INSERT", "9007199254740993"))] });
-  assert.equal(JSON.parse([...objects.values()][0]!.body).large.retryCount, "9007199254740993");
+  assert.equal(JSON.parse([...objects.values()][0]!.body)[0].retryCount, "9007199254740993");
 });
 
 test("DynamoDB sets remain JSON arrays instead of empty objects", async () => {
@@ -160,14 +166,14 @@ test("DynamoDB sets remain JSON arrays instead of empty objects", async () => {
       },
     },
   })] });
-  assert.deepEqual(JSON.parse([...objects.values()][0]!.body).sets,
+  assert.deepEqual(JSON.parse([...objects.values()][0]!.body)[0],
     { tags: ["one", "two"], scores: [1, 2] });
 });
 
 test("unreadable archives fail explicitly instead of overwriting existing data", async () => {
   let written = false;
   const handler = createHandler({
-    async read() { return { body: "[]", etag: "existing" }; },
+    async read() { return { body: "42", etag: "existing" }; },
     async write() { written = true; },
   });
   assert.deepEqual(await handler({ Records: [message("a", record("a"))] }), {
