@@ -1,0 +1,36 @@
+{
+  "name": "eventbridge-sns-demo",
+  "version": "1.0.0",
+  "description": "DynamoDB Streams to SNS, SQS, Lambda and batched S3 JSON",
+  "main": "index.js",
+  "scripts": {
+    "test": "tsx --test src/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "deploy": "tsx src/deploy.ts",
+    "smoke": "tsx src/smoke.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miketanca/node-utils.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/miketanca/node-utils/issues"
+  },
+  "homepage": "https://github.com/miketanca/node-utils#readme",
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.164",
+    "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1169.0",
+    "@aws-sdk/client-s3": "^3.1173.0",
+    "@aws-sdk/util-dynamodb": "^3.996.9"
+  }
+}
