@@ -1,0 +1,45 @@
+I want to create another pipeline like the following, let's call it "EventBridgeSnsDemo", all with brand new resources:
+
+All resource names use EventBridgeSnsDemo so I can know clearly know which pipeline does it belong
+
+DynamoDB Table -> DynamoDB Stream -> EventBridge Pipe -> SNS(Standard) -> SQS(Standard) -> Lambda -> S3
+
+EventBridge Piple should filter out "Remove"  only event, for both Add and update, create a new record
+
+dynamo db table to have the following columns:
+
+alertInstanceId
+alertType
+partyId
+partyIssuerId
+originalDeliveryMedium,
+deliveryTarget,
+status
+retryCount
+createTs
+updatedTs
+completedTs
+messageStatus
+originalPayload
+
+make sure the json records in S3 only contains real dynamo db records(new image or modified image), not enchanced records by pipeline
+
+I don't need alertInstanceId to be object keys, just embed alertInstanceId in the record, and have the list of records in s3 file
+
+don't do anything complicated, just make sure s3 json records are flat records with alertInstanceId in the object itself
+
+create dedicated roles for dynamodb table, eventbridge pipe and lambda
+
+all resources should use CMK to encrypt:
+DynamoDB table,
+SNS
+SQS
+S3
+
+Use least privilege principal
+Don't add unnecessary permissions
+Don't allow permissions to unnecessary resources
+
+Very least privilege principal please
+
+And test to make sure eveything works
